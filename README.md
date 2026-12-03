@@ -1,0 +1,56 @@
+# Smart Lock Card
+
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matanmesika&repository=smart-lock-card&category=plugin)
+[![Release](https://img.shields.io/github/v/release/matanmesika/smart-lock-card)](https://github.com/matanmesika/smart-lock-card/releases/latest)
+
+A Home Assistant dashboard card for a smart door lock through **Tuya Lock Bridge**, made for the Interlock Mercury X6. The lock itself is drawn on the card and its screen, keypad and light show what is happening: who came in and how, slide to open, the doorbell, alarms and the door notifications, with no video inside the card (keep the camera in its own card next to it).
+
+## Features
+
+- **The lock as the picture:** the screen lights up on a fresh unlock, the keypad on a ring, the light shows the connection.
+- **Who and how:** the last person who opened the door and the method (face, fingerprint, card, PIN code, temporary code, app), with the time.
+- **Slide to open:** drag the knob to the end (or press Enter twice). Let go early and it slides back; it locks while opening and then returns by itself. There is no slide to lock, because the strike locks again on its own and the lock cannot be locked remotely.
+- **Warning colours:** the card takes the warning colour while the door is open, right after an unlock or when the lock is offline, and the error colour for an alarm (wrong code or card, tamper, duress, stuck lock) in the last hour.
+- **Doorbell, Alarm and Alerts** tiles; Alerts turns the notifications automation on and off.
+- **History and Settings** in a small window inside the card, with a Back button: the unlock history, users and their methods, temporary codes, the connection and the lock.
+- **Notifications automation from the editor:** choose where to send them and what to tell about (openings, the doorbell, security alarms, low battery), and the card writes the automation. Each message has a title, one sentence and its details on one line (`By: … · Method: … · Time: …`). The card never adds a second automation next to one you already linked.
+- Every part opens its entity; the logo opens the device page. Theme colours, light and dark themes.
+
+## Requirements
+
+[Tuya Lock Bridge](https://github.com/matanmesika) with a lock device (its `open`, `last_unlock`, `unlock`, `alarm` and `doorbell` entities). A door sensor is optional.
+
+## Installation
+
+### HACS (recommended)
+
+[![Open your Home Assistant instance and open a repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matanmesika&repository=smart-lock-card&category=plugin)
+
+1. Click the button above, or in **HACS → ⋮ → Custom repositories** add `https://github.com/matanmesika/smart-lock-card` with type **Dashboard**.
+2. Find **Smart Lock Card** and choose **Download**.
+3. Reload the browser (on the phone app: close and reopen it).
+
+### Manual
+
+Copy `dist/smart-lock-card.js` to `config/www/`, then add it under **Settings → Dashboards → ⋮ → Resources** as `/local/smart-lock-card.js` (JavaScript module).
+
+## Configuration
+
+Add the card from the card picker. Everything is optional and set in the visual editor:
+
+| Option | What it does |
+| --- | --- |
+| `device_id` | The lock; found by itself when there is only one. |
+| `name` | The title; the lock's name by default. |
+| `entities.door` | A door sensor or template sensor for the door state. |
+| `entities.alerts` | The automation that the Alerts tile turns on and off. |
+| `notifications.notify` | Where the editor's automation sends notifications (notify entities or services). |
+| `notifications.events` | `unlock`, `ring`, `alarm`, `battery`. |
+
+The card's colour can be changed with the `--lock-accent` CSS variable (card-mod or a theme).
+
+See [`examples/card.yaml`](examples/card.yaml).
+
+## License
+
+MIT. The lock picture and the Interlock logo belong to their owner and are included only to draw the card.
