@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.0.1';
+const CARD_VERSION = '1.0.2';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -200,7 +200,7 @@ const STYLE = `
   .back { display: inline-flex; align-items: center; gap: 2px; min-height: 34px; margin-inline-start: -6px; padding: 4px 12px 4px 4px; border: 0; border-radius: 999px; color: color-mix(in srgb, var(--rp-accent) 55%, var(--primary-text-color)); background: color-mix(in srgb, var(--rp-accent) 13%, transparent); font: inherit; font-weight: 600; cursor: pointer; }
   .back:hover { background: color-mix(in srgb, var(--rp-accent) 22%, transparent); }
   .back ha-icon { --mdc-icon-size: 22px; }
-  .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-auto-rows: min-content; gap: 6px; padding: 6px; margin: -6px; }
+  .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: auto; display: grid; grid-auto-rows: min-content; gap: 6px; padding: 6px; margin: -6px; }
   .line { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border-radius: var(--lk-r); background: var(--lk-fill); cursor: pointer; }
   .line ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--lk-muted); }
   .line > span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
