@@ -1,0 +1,13 @@
+# The lock is found by itself when there is one Tuya Lock Bridge lock; pick it with device_id otherwise.
+type: custom:smart-lock-card
+# device_id: 0123456789abcdef0123456789abcdef
+name: Front door
+entities:
+  door: sensor.front_door_status            # optional: a door sensor or template sensor (Open / Closed / Offline)
+  alerts: automation.front_door_notifications  # optional: the Alerts switch turns this automation on and off
+# Used by the editor's "Create the notifications automation now":
+notifications:
+  notify:
+    - notify.my_phone                       # a notify entity
+    - notify.mobile_app_partner_phone       # or a notify service
+  events: [unlock, ring, alarm, battery]
