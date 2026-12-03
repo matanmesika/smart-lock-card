@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.0.0';
+const CARD_VERSION = '1.0.1';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -70,13 +70,15 @@ const buildNotifyAutomation = (map, opts = {}, name = 'Front door', isEntity = (
   if (events.includes('unlock') && map.unlock) triggers.push({ trigger: 'state', entity_id: map.unlock, not_from: ['unavailable', 'unknown'], id: 'unlock' });
   if (events.includes('ring') && map.ring) triggers.push({ trigger: 'state', entity_id: map.ring, not_from: ['unavailable'], id: 'ring' });
   if ((events.includes('alarm') || events.includes('battery')) && map.alarm) triggers.push({ trigger: 'state', entity_id: map.alarm, not_from: ['unavailable'], id: 'alarm' });
-  const title = `🚪 ${name}`, time = "Time: {{ now().strftime('%H:%M') }}";
+  // The same titles as the house's other door messages: "🚪 Front Door Notification", "🔧 Front Door Maintenance".
+  const area = name.replace(/\b\w/g, (c) => c.toUpperCase());
+  const title = `🚪 ${area} Notification`, time = "Time: {{ now().strftime('%H:%M') }}";
   const by = "{% if who %}By: {{ who }} · {% endif %}Method: {{ method_name }} · ";
   const choose = [];
   if (triggers.some((t) => t.id === 'unlock')) choose.push({ conditions: [{ condition: 'trigger', id: 'unlock' }], sequence: send(title, `${name} was opened.`, by + time) });
   if (triggers.some((t) => t.id === 'ring')) choose.push({ conditions: [{ condition: 'trigger', id: 'ring' }], sequence: send(title, `Someone is at the ${name.toLowerCase()}.`, time) });
-  if (events.includes('battery') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind == 'low_battery' }}" }], sequence: send(`🔧 ${name} maintenance`, 'The lock battery is low. Replace the batteries soon.', time) });
-  if (events.includes('alarm') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind != 'low_battery' }}" }], sequence: send(`🚨 ${name}`, '{{ alarm_name }} at the lock.', time) });
+  if (events.includes('battery') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind == 'low_battery' }}" }], sequence: send(`🔧 ${area} Maintenance`, 'The lock battery is low. Replace the batteries soon.', time) });
+  if (events.includes('alarm') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind != 'low_battery' }}" }], sequence: send(title, '{{ alarm_name }} at the lock.', time) });
   return {
     alias: `${name} - Lock notifications`,
     description: `Created by the Smart Lock card. Tells ${targets.join(', ') || 'nobody yet'} about ${events.join(', ')} at ${map.lock ?? map.unlock}.`,
@@ -644,7 +646,7 @@ class SmartLockCardEditor extends HTMLElement {
       const n = cfg.notifications ?? {};
       if (![].concat(n.notify ?? []).length) return say('Pick where to send the notifications first.');
       say('Creating the automation…');
-      const auto = buildNotifyAutomation(map, n, cfg.name ?? dev.name_by_user ?? dev.name ?? 'Front door', (t) => !!hass.states[t]);
+      const auto = buildNotifyAutomation(map, n, cfg.name || 'Front door', (t) => !!hass.states[t]);
       await hass.callApi('POST', `config/automation/config/${id}`, auto);
       let ent;
       for (let i = 0; i < 20 && !ent; i++) { ent = Object.values(hass.states).find((x) => x.entity_id.startsWith('automation.') && x.attributes.id === id)?.entity_id; if (!ent) await new Promise((r) => setTimeout(r, 300)); }
