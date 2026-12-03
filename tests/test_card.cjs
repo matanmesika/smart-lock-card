@@ -51,3 +51,9 @@ test('only the chosen events', () => {
   assert.deepEqual([...a.triggers.map((t) => t.id)], ['ring']);
   assert.equal(a.actions[1].choose.length, 1);
 });
+
+test('messages use the house titles', () => {
+  const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'] }, 'Front door');
+  const titles = new Set([...JSON.stringify(a).matchAll(/"title":"([^"]*)"/g)].map((m) => m[1]));
+  assert.deepEqual([...titles].sort(), ['🔧 Front Door Maintenance', '🚪 Front Door Notification']);
+});
