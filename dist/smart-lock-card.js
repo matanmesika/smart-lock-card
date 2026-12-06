@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.0.3';
+const CARD_VERSION = '1.0.4';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -17,6 +17,31 @@ const FRESH = 90e3;      // the keypad stays lit, and the doorbell light blinks,
 const ALARM_FOR = 36e5;  // an alarm colours the card for an hour
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Update content in place instead of replacing it: a node whose tag is unchanged is kept and only
+// its changed attributes and text are written. Replacing a scrolled list (innerHTML) on every new
+// value stopped a scroll in progress and could throw it back to the top.
+function morphInto(el, html) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const ours = (parent) => [...parent.childNodes].filter((n) => n.localName !== 'card-mod');
+  const isField = (n) => n.localName === 'input' || n.localName === 'select' || n.localName === 'textarea';
+  const sync = (have, want) => {
+    if (have.nodeType !== want.nodeType || have.localName !== want.localName) { have.replaceWith(want); return; }
+    if (have.nodeType !== 1) { if (have.nodeValue !== want.nodeValue) have.nodeValue = want.nodeValue; return; }
+    if (isField(have)) { if (have.outerHTML !== want.outerHTML) have.replaceWith(want); return; }
+    for (const a of [...have.attributes]) if (!want.hasAttribute(a.name)) have.removeAttribute(a.name);
+    for (const a of [...want.attributes]) if (have.getAttribute(a.name) !== a.value) have.setAttribute(a.name, a.value);
+    children(have, want);
+  };
+  const children = (have, want) => {
+    const next = ours(want);
+    const current = ours(have);
+    next.forEach((w, i) => { if (current[i]) sync(current[i], w); else have.append(w); });
+    for (const extra of current.slice(next.length)) extra.remove();
+  };
+  children(el, tpl.content);
+}
 const methodKey = (m) => String(m ?? '').replace(/^unlock_/, '');
 const methodText = (m) => METHOD[methodKey(m)] ?? (methodKey(m).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) || '—');
 const methodIcon = (m) => METHOD_ICON[methodKey(m)] ?? 'mdi:key-variant';
@@ -241,6 +266,12 @@ class SmartLockCard extends HTMLElement {
     this._hass = hass;
     if (!this.shadowRoot) this._build();
     this._find();
+    // Home Assistant hands every card a new hass on each state change in the house (several times a second);
+    // draw again only when one of the lock's own entities, the language or the theme changed.
+    const sig = [...Object.values(this._map ?? {}).map((id) => hass.states[id]), this._dev, hass.locale?.language, hass.themes?.darkMode];
+    const same = this._sig?.length === sig.length && sig.every((v, i) => v === this._sig[i]);
+    this._sig = sig;
+    if (same) return;
     this._render();
   }
 
@@ -249,7 +280,7 @@ class SmartLockCard extends HTMLElement {
 
   connectedCallback() {
     // Times shown as "Today 07:44" and the lights that follow the last events change by the clock too.
-    this._tick = setInterval(() => this._hass && this._render(), 15000);
+    this._tick = setInterval(() => this._hass && !document.hidden && this._render(), 15000);
   }
   disconnectedCallback() { clearInterval(this._tick); }
 
@@ -557,7 +588,7 @@ class SmartLockCard extends HTMLElement {
       ].filter(Boolean).join('');
     }
     const html = `<div class="pop-head"><button type="button" class="back" data-back><ha-icon icon="mdi:chevron-left"></ha-icon><span>Back</span></button><b>${esc(title)}</b></div><div class="list">${body}</div>`;
-    if (box._html !== html) { const top = box.querySelector('.list')?.scrollTop ?? 0; box._html = html; box.innerHTML = html; if (quiet) box.querySelector('.list').scrollTop = top; }
+    if (box._html !== html) { const same = quiet && box._html; box._html = html; if (same) morphInto(box, html); else box.innerHTML = html; }
     box.hidden = false;
   }
 }
