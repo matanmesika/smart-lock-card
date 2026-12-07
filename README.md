@@ -12,13 +12,16 @@ A Home Assistant dashboard card for a smart door lock through **Tuya Lock Bridge
 - **Slide to open:** drag the knob to the end (or press Enter twice). Let go early and it slides back; it locks while opening and then returns by itself. There is no slide to lock, because the strike locks again on its own and the lock cannot be locked remotely.
 - **Warning colours:** the card takes the warning colour while the door is open, right after an unlock or when the lock is offline, and the error colour for an alarm (wrong code or card, tamper, duress, stuck lock) in the last hour.
 - **Doorbell, Alarm and Alerts** tiles; Alerts turns the notifications automation on and off.
-- **History and Settings** in a small window inside the card, with a Back button: the unlock history, users and their methods, temporary codes, the connection and the lock.
+- **Battery, Codes and New code** tiles on the card itself: the battery level, the temporary codes in use (tap to see or cancel them) and a quick way to make a new one.
+- **History and Settings** in a small window inside the card, with a Back button: the unlock history, users and their methods, temporary codes, the battery, the connection and the lock.
+- **Battery:** the lock's battery level on the line under the name and in Settings, in the warning colour at 20% or less.
+- **Temporary codes:** create one from Settings → New code: a name, a PIN (a random one is filled in), how long it is valid (2 hours, today, 24 hours, a week, or your own dates) and, if you like, one use only. The codes still in use are listed with a Cancel button.
 - **Notifications automation from the editor:** choose where to send them and what to tell about (openings, the doorbell, security alarms, low battery), and the card writes the automation. Each message has a title, one sentence and its details on one line (`By: … · Method: … · Time: …`). The card never adds a second automation next to one you already linked.
 - Every part opens its entity; the logo opens the device page. Theme colours, light and dark themes.
 
 ## Requirements
 
-[Tuya Lock Bridge](https://github.com/matanmesika) with a lock device (its `open`, `last_unlock`, `unlock`, `alarm` and `doorbell` entities). A door sensor is optional.
+[Tuya Lock Bridge](https://github.com/matanmesika) with a lock device (its `open`, `last_unlock`, `unlock`, `alarm` and `doorbell` entities). A door sensor is optional. The battery shows when the integration has a battery sensor for the lock, and creating or cancelling codes uses its `create_code` and `revoke_code` actions.
 
 ## Installation
 
