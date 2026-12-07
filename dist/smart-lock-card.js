@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.0.4';
+const CARD_VERSION = '1.0.5';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -66,7 +66,25 @@ const since = (t) => { const d = toDate(t); return d ? Date.now() - d.getTime() 
 const initial = (who) => (String(who ?? '').replace(/^(face|left|right)\s+/i, '').trim()[0] ?? '?').toUpperCase();
 
 /* The lock's entities (Tuya Lock Bridge), found on the lock's device by their translation keys. */
-const KEYS = { open: ['button', 'open'], lock: ['lock', 'door'], last_unlock: ['sensor', 'last_unlock'], unlock: ['event', 'unlock'], alarm: ['event', 'alarm'], ring: ['event', 'ring'], codes: ['sensor', 'valid_codes'], api: ['sensor', 'api_calls'] };
+const KEYS = { open: ['button', 'open'], lock: ['lock', 'door'], last_unlock: ['sensor', 'last_unlock'], unlock: ['event', 'unlock'], alarm: ['event', 'alarm'], ring: ['event', 'ring'], codes: ['sensor', 'valid_codes'], api: ['sensor', 'api_calls'], battery: ['sensor', 'battery'] };
+/** Battery level as a whole percentage, or undefined when the lock doesn't report one. */
+const batteryLevel = (s) => { const n = Number(s?.state); return s && !['unknown', 'unavailable', ''].includes(s.state) && Number.isFinite(n) ? Math.round(n) : undefined; };
+const BATTERY_LOW = 20;
+const batteryIcon = (n) => (n === undefined ? 'mdi:battery-unknown' : n >= 95 ? 'mdi:battery' : n < 10 ? 'mdi:battery-outline' : `mdi:battery-${Math.floor(n / 10) * 10}`);
+/* Temporary codes: how long a new one is valid, counted from now. */
+const CODE_PRESETS = [['2h', '2 hours'], ['today', 'Today'], ['24h', '24 hours'], ['week', '1 week']];
+const localInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const presetWindow = (p, now = new Date()) => {
+  const start = new Date(now); start.setSeconds(0, 0);
+  const end = new Date(start);
+  if (p === '2h') end.setHours(end.getHours() + 2);
+  else if (p === 'today') end.setHours(23, 59, 0, 0);
+  else if (p === 'week') end.setDate(end.getDate() + 7);
+  else end.setDate(end.getDate() + 1);
+  return [localInput(start), localInput(end)];
+};
+/** A random PIN for a new code; six digits, which is what most keypads take. */
+const randomPin = (len = 6) => { const a = new Uint32Array(len); crypto.getRandomValues(a); return [...a].map((x) => x % 10).join(''); };
 const isLockDevice = (hass, id) => Object.values(hass.entities).some((e) => e.device_id === id && e.platform === 'tuya_lock_bridge' && e.translation_key === 'last_unlock');
 
 
@@ -142,6 +160,7 @@ const STYLE = `
   /* Each part of the line under the name opens what it shows, like on the other cards. */
   .lnk { cursor: pointer; border-radius: 6px; padding: 0 2px; transition: background-color .15s; }
   .lnk:hover { background: color-mix(in srgb, var(--rp-accent) 16%, transparent); }
+  .lnk.low { color: var(--warning-color); }
   .icon-btn { flex: none; width: 36px; height: 36px; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--lk-fill); color: var(--lk-text); cursor: pointer; }
   .icon-btn ha-icon { --mdc-icon-size: 20px; }
   .head .icon-btn + .icon-btn { margin-inline-start: -6px; }
@@ -181,10 +200,11 @@ const STYLE = `
 
   /* Slide to open: an outline in the card's colour. The knob follows the finger; let go before the end and it slides
      back, at the end it opens the door and stays there (spinning, then a tick) until the door has been opened. */
-  .slide { --p: 0; position: relative; height: 46px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--rp-accent) 55%, transparent); background: color-mix(in srgb, var(--rp-accent) 8%, transparent); overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: background .3s, border-color .3s; }
-  .slide .fill { position: absolute; inset: 0 auto 0 0; width: calc(var(--p) * (100% - 43px) + 43px); border-radius: 999px; background: color-mix(in srgb, var(--rp-accent) 24%, transparent); }
+  .slide { --p: 0; position: relative; box-sizing: border-box; height: 46px; border-radius: 999px; border: 1.5px solid color-mix(in srgb, var(--rp-accent) 55%, transparent); background: color-mix(in srgb, var(--rp-accent) 8%, transparent); overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: background .3s, border-color .3s; }
+  /* The fill and the knob share one centre line, so the knob sits in the middle of its halo at any track height. */
+  .slide .fill { position: absolute; left: 0; top: calc(50% - 21.5px); height: 43px; width: calc(var(--p) * (100% - 43px) + 43px); border-radius: 999px; background: color-mix(in srgb, var(--rp-accent) 24%, transparent); }
   .slide .txt { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12px 0 46px; font-size: 13px; font-weight: 600; color: color-mix(in srgb, var(--rp-accent) 65%, var(--lk-text)); opacity: calc(1 - var(--p) * 1.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-  .slide .knob { position: absolute; top: 3px; left: calc(3px + var(--p) * (100% - 43px)); width: 37px; height: 37px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--rp-accent); color: var(--text-primary-color, #fff); cursor: grab; touch-action: none; box-shadow: 0 2px 8px color-mix(in srgb, var(--rp-accent) 45%, transparent); }
+  .slide .knob { position: absolute; top: calc(50% - 18.5px); left: calc(3px + var(--p) * (100% - 43px)); width: 37px; height: 37px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--rp-accent); color: var(--text-primary-color, #fff); cursor: grab; touch-action: none; box-shadow: 0 2px 8px color-mix(in srgb, var(--rp-accent) 45%, transparent); }
   .slide .knob ha-icon { --mdc-icon-size: 20px; }
   /* Moving on its own (back to the start, or to the end from the keyboard) it glides; under the finger it doesn't. */
   .slide:not(.drag) .knob { transition: left .28s ease, box-shadow .2s ease; }
@@ -240,6 +260,25 @@ const STYLE = `
   .line .meth ha-icon { --mdc-icon-size: 16px; color: var(--lk-muted); }
   .line .go { flex: none; border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; background: color-mix(in srgb, var(--rp-accent) 13%, transparent); color: color-mix(in srgb, var(--rp-accent) 60%, var(--lk-text)); }
   .empty { padding: 18px 6px; text-align: center; color: var(--lk-muted); font-size: 13px; }
+  /* New temporary code. */
+  .form { display: grid; gap: 10px; padding: 2px; }
+  .form label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--lk-muted); }
+  .form input[type="text"], .form input[type="datetime-local"] { box-sizing: border-box; width: 100%; min-height: 38px; padding: 6px 10px; border: 1px solid var(--lk-line); border-radius: calc(var(--lk-r) - 2px); background: var(--lk-fill); color: var(--lk-text); font: inherit; font-size: 14px; color-scheme: light dark; }
+  .form input:focus { outline: 2px solid color-mix(in srgb, var(--rp-accent) 60%, transparent); outline-offset: 0; }
+  .form input[name="pin"] { letter-spacing: .18em; font-variant-numeric: tabular-nums; }
+  .pinrow { display: flex; gap: 8px; align-items: center; }
+  .pinrow input { flex: 1; min-width: 0; }
+  .form .go, .line .go { flex: none; border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; background: color-mix(in srgb, var(--rp-accent) 13%, transparent); color: color-mix(in srgb, var(--rp-accent) 60%, var(--lk-text)); }
+  .go[disabled], .cta[disabled] { opacity: .6; cursor: default; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { border: 1px solid var(--lk-line); border-radius: 999px; padding: 5px 12px; background: transparent; color: var(--lk-text); font: inherit; font-size: 12.5px; cursor: pointer; }
+  .chip.on { border-color: transparent; background: color-mix(in srgb, var(--rp-accent) 22%, transparent); color: color-mix(in srgb, var(--rp-accent) 55%, var(--lk-text)); font-weight: 600; }
+  .form label.chk { display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--lk-text); font-size: 13px; cursor: pointer; }
+  .form label.chk input { width: 18px; height: 18px; margin: 0; accent-color: var(--rp-accent); }
+  .cta { min-height: 40px; border: 0; border-radius: 999px; background: var(--rp-accent); color: var(--text-primary-color, #fff); font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; }
+  .note { padding: 8px 10px; border-radius: var(--lk-r); font-size: 13px; }
+  .note.ok { background: color-mix(in srgb, var(--success-color, #4caf50) 14%, transparent); }
+  .note.err { background: color-mix(in srgb, var(--error-color, #e5484d) 12%, transparent); color: var(--error-color, #e5484d); }
 
   /* A narrow card: the lock above, its state below. */
   @container (max-width: 300px) {
@@ -297,6 +336,8 @@ class SmartLockCard extends HTMLElement {
       for (const e of Object.values(hass.entities)) {
         if (e.device_id !== devId || e.platform !== 'tuya_lock_bridge') continue;
         for (const [role, [domain, key]] of Object.entries(KEYS)) if (e.translation_key === key && e.entity_id.startsWith(`${domain}.`)) map[role] = e.entity_id;
+        // The battery sensor is named by its device class rather than a translation key.
+        if (!map.battery && e.entity_id.startsWith('sensor.') && hass.states[e.entity_id]?.attributes?.device_class === 'battery') map.battery = e.entity_id;
       }
     }
     Object.assign(map, cfg.entities ?? {});
@@ -341,6 +382,9 @@ class SmartLockCard extends HTMLElement {
           <div class="tile" data-role="ring" role="button" tabindex="0"><div class="top"><ha-icon icon="mdi:bell-ring-outline"></ha-icon></div><b>Doorbell</b><small></small></div>
           <div class="tile" data-role="alarm" role="button" tabindex="0"><div class="top"><ha-icon></ha-icon></div><b>Alarm</b><small></small></div>
           <div class="tile" data-role="alerts" role="button" tabindex="0"><div class="top"><ha-icon icon="mdi:bell-badge-outline"></ha-icon><button type="button" class="sw" aria-label="Door alerts"></button></div><b>Alerts</b><small></small></div>
+          <div class="tile" data-role="battery" role="button" tabindex="0" hidden><div class="top"><ha-icon></ha-icon></div><b>Battery</b><small></small></div>
+          <div class="tile" data-act="codes" role="button" tabindex="0" hidden><div class="top"><ha-icon icon="mdi:form-textbox-password"></ha-icon></div><b>Codes</b><small></small></div>
+          <div class="tile" data-act="newcode" role="button" tabindex="0" hidden><div class="top"><ha-icon icon="mdi:plus-circle-outline"></ha-icon></div><b>New code</b><small>One-time or timed</small></div>
         </div>
         <div class="pop" hidden></div>
       </ha-card>`;
@@ -359,6 +403,9 @@ class SmartLockCard extends HTMLElement {
     root.querySelectorAll('.tile').forEach((t) => {
       const go = (ev) => {
         if (ev.target.closest('.sw')) return this._toggleAlerts();
+        // Codes and New code open their window on the card; the other tiles open their entity.
+        const act = t.dataset.act;
+        if (act) { this._pop = act; this._popFrom = null; return act === 'newcode' ? this._openCodeForm() : this._renderPop(); }
         this._more(this._map[t.dataset.role]);
       };
       t.addEventListener('click', go); key(t, go);
@@ -372,7 +419,14 @@ class SmartLockCard extends HTMLElement {
     $('.pop').addEventListener('click', (ev) => {
       if (ev.target.closest('[data-back]')) { this._pop = this._popFrom ?? null; this._popFrom = null; return this._renderPop(); }
       const go = ev.target.closest('[data-goto]')?.dataset.goto;
-      if (go) { this._popFrom = this._pop; this._pop = go; return this._renderPop(); }
+      if (go) { this._popFrom = this._pop; this._pop = go; return go === 'newcode' ? this._openCodeForm() : this._renderPop(); }
+      if (ev.target.closest('[data-gen]')) { const pin = this._field('pin'); if (pin) pin.value = randomPin(); return; }
+      const preset = ev.target.closest('[data-preset]')?.dataset.preset;
+      if (preset) return this._setPreset(preset);
+      if (ev.target.closest('[data-create]')) return this._createCode();
+      const revoke = ev.target.closest('[data-revoke]');
+      if (revoke) return this._revokeCode(revoke.dataset.revoke, revoke.dataset.name);
+      if (ev.target.closest('.form')) return;
       if (ev.target.closest('.sw')) return this._toggleAlerts();
       if (ev.target.closest('[data-refresh]')) return this._loadPeople(true);
       const ent = ev.target.closest('[data-entity]')?.dataset.entity;
@@ -469,8 +523,9 @@ class SmartLockCard extends HTMLElement {
     // The lock doesn't report whether the door itself is open, so the card goes by what it does report: an alarm (red),
     // the door open or just unlocked, or the lock offline (the warning colour), otherwise closed (green).
     const level = alarmOn ? 'alarm' : open || fresh || offline ? 'warn' : known ? 'ok' : '';
+    const battery = batteryLevel(this._s('battery'));
     return {
-      door, ds, known, open, shut, offline, u, seen, recent, alarm, at, alarmOn, ring, push, fresh, level,
+      door, ds, known, open, shut, offline, u, seen, recent, alarm, at, alarmOn, ring, push, fresh, level, battery,
       rang: since(ring) < FRESH,
       tone: { alarm: 'var(--error-color, #e5484d)', warn: 'var(--warning-color, #f0a530)', ok: 'var(--success-color, #4caf50)' }[level] ?? 'var(--secondary-text-color)',
     };
@@ -489,10 +544,11 @@ class SmartLockCard extends HTMLElement {
     const sub = $('.sub');
     const offline = v.push && v.push !== 'connected';
     // The make opens the lock itself, the connection opens its live-updates sensor.
-    const part = (text, id) => (id ? `<span class="lnk" role="button" tabindex="0" data-entity="${esc(id)}">${esc(text)}</span>` : esc(text));
+    const part = (text, id, cls = '') => (id ? `<span class="lnk ${cls}" role="button" tabindex="0" data-entity="${esc(id)}">${esc(text)}</span>` : esc(text));
     const make = this._dev?.model && !/[^\x00-\x7F]/.test(this._dev.model) ? this._dev.model : this._dev?.manufacturer ?? 'Smart lock';
+    const bat = v.battery !== undefined ? ` · ${part(`Battery ${v.battery}%`, this._map.battery, v.battery <= BATTERY_LOW ? 'low' : '')}` : '';
     const subHtml = !this._dev ? 'No lock found: add Tuya Lock Bridge or pick the lock in the editor'
-      : `${part(make, this._map.lock)} · ${part(offline ? 'Offline, live updates stopped' : 'Online', this._map.api ?? this._map.alarm)}`;
+      : `${part(make, this._map.lock)} · ${part(offline ? 'Offline, live updates stopped' : 'Online', this._map.api ?? this._map.alarm)}${bat}`;
     if (sub._html !== subHtml) { sub._html = subHtml; sub.innerHTML = subHtml; }
     sub.classList.toggle('off', !this._dev || !!offline);
     const msg = $('.msg'); msg.hidden = !this._msg; txt(msg, this._msg ?? '');
@@ -535,7 +591,21 @@ class SmartLockCard extends HTMLElement {
     txt(alT.querySelector('small'), v.at ? `${ALARM[v.alarm.attributes.event_type] ?? 'Alarm'} · ${whenText(v.at)}` : 'None');
     const aT = $('[data-role="alerts"]'), as = this._s('alerts');
     aT.hidden = !this._map.alerts;
-    $('.row3').style.gridTemplateColumns = this._map.alerts ? '' : 'repeat(2, minmax(0, 1fr))';
+    // Battery and the temporary codes, on the card itself.
+    const bT = $('[data-role="battery"]');
+    bT.hidden = !this._map.battery;
+    bT.classList.toggle('danger', v.battery !== undefined && v.battery <= BATTERY_LOW);
+    icon(bT.querySelector('ha-icon'), batteryIcon(v.battery));
+    txt(bT.querySelector('small'), v.battery !== undefined ? `${v.battery}%` : '—');
+    const codesS = this._s('codes'), canCreate = !!(this._dev && this._hass.services?.tuya_lock_bridge?.create_code);
+    const cT = $('[data-act="codes"]');
+    cT.hidden = !codesS && !canCreate;
+    const nValid = Number(codesS?.state) || 0, nLater = Number(codesS?.attributes?.scheduled) || 0;
+    txt(cT.querySelector('small'), codesS ? (nValid || nLater ? `${nValid} valid${nLater ? ` · ${nLater} later` : ''}` : 'None in use') : '—');
+    cT.classList.toggle('hot', nValid > 0);
+    $('[data-act="newcode"]').hidden = !canCreate;
+    const shown = [...$('.row3').children].filter((x) => !x.hidden).length;
+    $('.row3').style.gridTemplateColumns = shown % 3 === 0 || shown > 4 ? '' : 'repeat(2, minmax(0, 1fr))';
     const sw = aT.querySelector('.sw'); sw.setAttribute('aria-pressed', String(as?.state === 'on')); sw.disabled = !as || as.state === 'unavailable';
     txt(aT.querySelector('small'), as ? (as.state === 'on' ? 'On' : 'Off') : '—');
 
@@ -568,6 +638,16 @@ class SmartLockCard extends HTMLElement {
     if (this._pop === 'history') {
       title = 'Recent unlocks';
       body = v.recent.length ? v.recent.map((r) => line(methodIcon(r.method), whoText(r.who, r.method) || 'Unknown', `${methodText(r.method)} · ${whenText(r.time)}`, 'last_unlock')).join('') : '<div class="empty">No unlocks recorded yet.</div>';
+    } else if (this._pop === 'newcode') {
+      title = 'New temporary code';
+      body = this._codeForm();
+    } else if (this._pop === 'codes') {
+      title = 'Temporary codes';
+      const rows = this._codeLines(this._s('codes')?.attributes?.codes);
+      body = [
+        ...(rows.length ? rows : ['<div class="empty">No codes in use.</div>']),
+        this._dev && this._hass.services?.tuya_lock_bridge?.create_code && `<div class="line" data-goto="newcode"><ha-icon icon="mdi:plus-circle-outline"></ha-icon><span><b>New code</b><small>One-time or for a few hours or days</small></span><ha-icon icon="mdi:chevron-right"></ha-icon></div>`,
+      ].filter(Boolean).join('');
     } else {
       title = 'Settings';
       const codes = this._s('codes'), a = codes?.attributes ?? {}, api = this._s('api'), as = this._s('alerts');
@@ -580,7 +660,10 @@ class SmartLockCard extends HTMLElement {
         ...this._peopleLines(),
         '<div class="grp">Temporary codes</div>',
         line('mdi:form-textbox-password', 'Temporary codes', codes ? `${codes.state} valid${Number(a.scheduled) ? ` · ${a.scheduled} scheduled` : ''}${Number(a.expired) ? ` · ${a.expired} expired` : ''}` : '—', 'codes'),
-        ...(this._people?.codes ?? []).map((k) => `<div class="line plain"><ha-icon icon="mdi:timer-lock-outline"></ha-icon><span><b>${esc(k.name ?? k.code_id ?? 'Code')}</b><small>${esc([k.status ?? k.state, k.start && `from ${whenText(k.start)}`, k.end && `until ${whenText(k.end)}`].filter(Boolean).join(' · ') || '—')}</small></span></div>`),
+        ...this._codeLines(a.codes),
+        this._dev && this._hass.services?.tuya_lock_bridge?.create_code && `<div class="line" data-goto="newcode"><ha-icon icon="mdi:plus-circle-outline"></ha-icon><span><b>New code</b><small>One-time or for a few hours or days</small></span><ha-icon icon="mdi:chevron-right"></ha-icon></div>`,
+        this._map.battery && '<div class="grp">Lock</div>',
+        this._map.battery && line(batteryIcon(v.battery), 'Battery', v.battery !== undefined ? `${v.battery}%${v.battery <= BATTERY_LOW ? ' · replace the batteries soon' : ''}` : '—', 'battery', v.battery !== undefined && v.battery <= BATTERY_LOW ? 'warn' : ''),
         '<div class="grp">Connection</div>',
         line(v.push === 'connected' ? 'mdi:cloud-check-outline' : 'mdi:cloud-off-outline', 'Live updates', v.push ? (v.push === 'connected' ? 'Connected' : v.push) : '—', 'api', v.push && v.push !== 'connected' ? 'warn' : ''),
         line('mdi:cloud-sync', 'Cloud calls this month', api ? Math.round(Number(api.state) || 0).toLocaleString() : '—', 'api'),
@@ -592,6 +675,89 @@ class SmartLockCard extends HTMLElement {
     box.hidden = false;
   }
 }
+
+/** The temporary codes still in use (valid now or later), from the codes sensor, each with a button to cancel it. */
+SmartLockCard.prototype._codeLines = function (rows) {
+  const live = (Array.isArray(rows) ? rows : []).filter((c) => c && ['active', 'scheduled'].includes(c.status));
+  const canRevoke = !!this._hass.services?.tuya_lock_bridge?.revoke_code && this._dev;
+  return live.map((c) => {
+    const when = c.status === 'scheduled' ? `Starts ${whenText(c.from)} · until ${whenText(c.until)}` : `Valid until ${whenText(c.until)}`;
+    const busy = this._revoking === String(c.id);
+    return `<div class="line plain"><ha-icon icon="${c.status === 'scheduled' ? 'mdi:timer-sand' : 'mdi:timer-lock-outline'}"></ha-icon><span><b>${esc(c.name || `Code ${c.id}`)}</b><small>${esc(`${when}${c.repeats ? ' · repeats' : ''}`)}</small></span>${canRevoke && c.id != null ? `<button type="button" class="go" data-revoke="${esc(c.id)}" data-name="${esc(c.name || `Code ${c.id}`)}" ${busy ? 'disabled' : ''}>${busy ? 'Cancelling…' : 'Cancel'}</button>` : ''}</div>`;
+  });
+};
+
+/** The form for a new temporary code. The fields keep what was typed across redraws: only the buttons and the
+    message below them change. */
+SmartLockCard.prototype._codeForm = function () {
+  const m = this._codeMsg;
+  return `<div class="form">
+    <label><span>Name</span><input name="name" type="text" maxlength="20" placeholder="Guest" autocomplete="off"></label>
+    <label><span>PIN</span><span class="pinrow"><input name="pin" type="text" inputmode="numeric" maxlength="10" autocomplete="off"><button type="button" class="go" data-gen>New PIN</button></span></label>
+    <div class="presets">${CODE_PRESETS.map(([k, t]) => `<button type="button" class="chip${this._codePreset === k ? ' on' : ''}" data-preset="${k}">${t}</button>`).join('')}</div>
+    <label><span>From</span><input name="start" type="datetime-local"></label>
+    <label><span>Until</span><input name="end" type="datetime-local"></label>
+    <label class="chk"><input name="once" type="checkbox"><span>One use only: stops working after the first opening</span></label>
+    <button type="button" class="cta" data-create ${this._codeBusy ? 'disabled' : ''}>${this._codeBusy ? 'Creating…' : 'Create code'}</button>
+    ${m ? `<div class="note ${m.ok ? 'ok' : 'err'}">${esc(m.ok ?? m.err)}</div>` : ''}
+  </div>`;
+};
+
+SmartLockCard.prototype._field = function (name) { return this.shadowRoot.querySelector(`.pop [name="${name}"]`); };
+
+SmartLockCard.prototype._setPreset = function (p) {
+  const [s, e] = presetWindow(p);
+  const start = this._field('start'), end = this._field('end');
+  if (start) start.value = s;
+  if (end) end.value = e;
+  this._codePreset = p;
+  this._renderPop(true);
+};
+
+/** Opens the form with a fresh PIN and a 24-hour window. */
+SmartLockCard.prototype._openCodeForm = function () {
+  this._codeMsg = null; this._codeBusy = false; this._codePreset = '24h';
+  this._renderPop();
+  const pin = this._field('pin');
+  if (pin) pin.value = randomPin();
+  this._setPreset('24h');
+};
+
+SmartLockCard.prototype._createCode = async function () {
+  if (this._codeBusy || !this._dev) return;
+  const val = (n) => this._field(n)?.value?.trim() ?? '';
+  const name = val('name'), pin = val('pin'), start = val('start'), end = val('end'), once = !!this._field('once')?.checked;
+  const fail = (err) => { this._codeMsg = { err }; this._renderPop(true); };
+  if (!/^\d{4,10}$/.test(pin)) return fail('The PIN must be 4 to 10 digits.');
+  if (!start || !end) return fail('Choose when the code starts and when it ends.');
+  if (new Date(end) <= new Date(start)) return fail('The end must be after the start.');
+  if (new Date(end) <= new Date()) return fail('That time has already passed.');
+  this._codeBusy = true; this._codeMsg = null; this._renderPop(true);
+  const at = (t) => `${t.replace('T', ' ')}:00`;
+  try {
+    const r = await this._hass.connection.sendMessagePromise({
+      type: 'call_service', domain: 'tuya_lock_bridge', service: 'create_code', return_response: true,
+      service_data: { device_id: this._dev.id, password: pin, start: at(start), end: at(end), one_time: once, ...(name ? { name } : {}) },
+    });
+    const made = r?.response?.name || name || 'The code';
+    this._codeMsg = { ok: `${made} is ready: PIN ${pin}${once ? ', one use' : ''}, from ${whenText(start)} until ${whenText(end)}.` };
+  } catch (e) {
+    this._codeMsg = { err: `Couldn't create the code: ${e?.message ?? e}` };
+  }
+  this._codeBusy = false; this._renderPop(true);
+};
+
+SmartLockCard.prototype._revokeCode = async function (id, name) {
+  if (!this._dev || this._revoking) return;
+  if (!window.confirm(`Cancel "${name}"? The code stops working straight away.`)) return;
+  this._revoking = String(id); this._renderPop(true);
+  try {
+    await this._hass.connection.sendMessagePromise({ type: 'call_service', domain: 'tuya_lock_bridge', service: 'revoke_code', service_data: { device_id: this._dev.id, code_id: Number(id) }, return_response: true });
+  } catch (e) {
+    this._msg = `Couldn't cancel ${name}: ${e?.message ?? e}`; this._render();
+  }
+  this._revoking = null; this._renderPop(true);
+};
 
 SmartLockCard.prototype._peopleLines = function () {
   const P = this._people, MI = { card: 'mdi:card-account-details-outline', face: 'mdi:face-recognition', password: 'mdi:dialpad', fingerprint: 'mdi:fingerprint' };
@@ -611,6 +777,9 @@ SmartLockCard.prototype._peopleLines = function () {
 SmartLockCard.buildNotifyAutomation = buildNotifyAutomation;
 SmartLockCard.whoText = whoText;
 SmartLockCard.methodText = methodText;
+SmartLockCard.batteryLevel = batteryLevel;
+SmartLockCard.presetWindow = presetWindow;
+SmartLockCard.randomPin = randomPin;
 
 class SmartLockCardEditor extends HTMLElement {
   setConfig(config) { this._config = { ...config }; this._render(); }
