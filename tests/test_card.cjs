@@ -6,7 +6,7 @@ const ctx = vm.createContext({
   HTMLElement: class { attachShadow() { return { innerHTML: '', addEventListener() {}, querySelector() { return null; } }; } dispatchEvent() {} appendChild() {} },
   customElements: { get: (n) => elements.get(n), define: (n, v) => elements.set(n, v), whenDefined: () => Promise.resolve() },
   window: {}, console: { info() {} }, setTimeout: () => 0, clearTimeout() {}, document: { createElement: () => ({ style: {} }), querySelector: () => null },
-  CustomEvent: class {}, location: { search: '' }, URLSearchParams,
+  CustomEvent: class {}, location: { search: '' }, URLSearchParams, crypto: globalThis.crypto,
 });
 ctx.window.customElements = ctx.customElements;
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../dist/smart-lock-card.js'), 'utf8'), ctx);
@@ -56,4 +56,39 @@ test('messages use the house titles', () => {
   const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'] }, 'Front door');
   const titles = new Set([...JSON.stringify(a).matchAll(/"title":"([^"]*)"/g)].map((m) => m[1]));
   assert.deepEqual([...titles].sort(), ['🔧 Front Door Maintenance', '🚪 Front Door Notification']);
+});
+
+test('battery: a whole percentage, nothing when the lock does not report one', () => {
+  assert.equal(Card.batteryLevel({ state: '86.6' }), 87);
+  assert.equal(Card.batteryLevel({ state: '100' }), 100);
+  assert.equal(Card.batteryLevel({ state: 'unknown' }), undefined);
+  assert.equal(Card.batteryLevel(undefined), undefined);
+});
+
+test('new code: the validity presets count from now', () => {
+  const now = new Date(2026, 11, 7, 13, 40, 25);
+  assert.deepEqual([...Card.presetWindow('2h', now)], ['2026-12-07T13:40', '2026-12-07T15:40']);
+  assert.deepEqual([...Card.presetWindow('today', now)], ['2026-12-07T13:40', '2026-12-07T23:59']);
+  assert.deepEqual([...Card.presetWindow('24h', now)], ['2026-12-07T13:40', '2026-12-08T13:40']);
+  assert.deepEqual([...Card.presetWindow('week', now)], ['2026-12-07T13:40', '2026-12-14T13:40']);
+});
+
+test('new code: a random six-digit PIN', () => {
+  const pin = Card.randomPin();
+  assert.match(pin, /^\d{6}$/);
+});
+
+test('codes: only the ones still in use, each with a cancel button', () => {
+  const card = Object.create(Card.prototype);
+  card._hass = { services: { tuya_lock_bridge: { revoke_code: {} } } };
+  card._dev = { id: 'd' };
+  const rows = card._codeLines([
+    { id: 1, name: 'Cleaner', status: 'active', from: '2026-12-07T10:00', until: '2026-12-07T18:00' },
+    { id: 2, name: 'Old', status: 'expired', from: '2026-12-01T10:00', until: '2026-12-02T10:00' },
+    { id: 3, name: 'Guest', status: 'scheduled', from: '2026-12-09T10:00', until: '2026-12-10T10:00' },
+  ]);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /Cleaner/);
+  assert.match(rows[0], /data-revoke="1"/);
+  assert.match(rows[1], /Starts/);
 });
