@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.0.5';
+const CARD_VERSION = '1.1.0';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -92,39 +92,83 @@ const isLockDevice = (hass, id) => Object.values(hass.entities).some((e) => e.de
 /** What it can tell about: openings (who and how), the doorbell, security alarms and a low battery. */
 const NOTIFY_EVENTS = ['unlock', 'ring', 'alarm', 'battery'];
 const ALARM_TEXT = { wrong_password: 'Wrong PIN code', wrong_card: 'Unrecognised card', wrong_fingerprint: 'Unrecognised fingerprint', wrong_face: 'Unrecognised face', tamper: 'Tamper attempt', hijack: 'Duress unlock', lock_stuck: 'Lock stuck', other: 'Lock alarm' };
-/** Where notifications can go: the notify entities and the notify services of this Home Assistant. */
+const MARK = 'Made by the Smart Lock card.';
+/* Who gets the messages: the targets picked in the card, "All phones" (every phone of the Home Assistant app) or
+   "Home Assistant notifications". Nothing picked: the phone of whoever sets up the card, else Home Assistant
+   notifications. */
+const ALL_PHONES = 'all_phones', HA_NOTIFICATIONS = 'persistent_notification';
+const lkObj = (id) => String(id ?? '').split('.')[1] ?? '';
+const lkPhones = (hass) => {
+  const ents = Object.entries(hass?.entities ?? {}).filter(([id, e]) => id.startsWith('notify.') && e?.platform === 'mobile_app').map(([id]) => id);
+  return ents.length ? ents : Object.keys(hass?.services?.notify ?? {}).filter((x) => x.startsWith('mobile_app_')).map((x) => `notify.${x}`);
+};
+/** The phone of whoever sets up the card, through their person: a tracker on the same device, a phone with the same
+    name as a tracker, or the one phone named after them. */
+function myPhone(hass) {
+  const me = hass?.user?.id; if (!me) return undefined;
+  const person = Object.entries(hass.states ?? {}).find(([id, st]) => id.startsWith('person.') && st?.attributes?.user_id === me)?.[1];
+  const phones = Object.entries(hass.entities ?? {}).filter(([id, e]) => id.startsWith('notify.') && e?.platform === 'mobile_app');
+  const trackers = [].concat(person?.attributes?.device_trackers ?? []);
+  for (const tr of trackers) { const dev = hass.entities?.[tr]?.device_id; const n = dev && phones.find(([, e]) => e?.device_id === dev); if (n) return n[0]; }
+  for (const tr of trackers) { const n = phones.find(([id]) => lkObj(id) === lkObj(tr)); if (n) return n[0]; }
+  const first = String(person?.attributes?.friendly_name ?? hass.user?.name ?? '').trim().split(/\s+/)[0]?.toLowerCase();
+  const named = first ? phones.filter(([, e]) => String(hass.devices?.[e?.device_id]?.name_by_user || hass.devices?.[e?.device_id]?.name || '').toLowerCase().startsWith(first)) : [];
+  return named.length === 1 ? named[0][0] : undefined;
+}
+/** The picked targets with "All phones" spelled out; nothing picked: your phone, else Home Assistant notifications. */
+function alertTargets(hass, list) {
+  const out = [];
+  for (const t of [].concat(list ?? []).filter(Boolean)) (t === ALL_PHONES ? lkPhones(hass) : [t]).forEach((x) => { if (!out.includes(x)) out.push(x); });
+  if (out.length) return out;
+  const p = myPhone(hass); return p ? [p] : [HA_NOTIFICATIONS];
+}
+/** Where notifications can go: All phones, Home Assistant notifications, the notify entities and services. */
 const notifyTargets = (hass) => [
+  { value: ALL_PHONES, label: 'All phones (Home Assistant app)' },
+  { value: HA_NOTIFICATIONS, label: 'Home Assistant notifications' },
   ...Object.keys(hass?.states ?? {}).filter((id) => id.startsWith('notify.')).map((id) => ({ value: id, label: hass.states[id].attributes.friendly_name || id })),
-  ...Object.keys(hass?.services?.notify ?? {}).filter((x) => x !== 'send_message').map((x) => ({ value: `notify.${x}`, label: `notify.${x}` })),
+  ...Object.keys(hass?.services?.notify ?? {}).filter((x) => !['send_message', 'persistent_notification', 'notify'].includes(x)).map((x) => ({ value: `notify.${x}`, label: `notify.${x}` })),
 ];
-/** Builds the automation. Every message has a general title, one sentence about what happened, and its details on one
-    line ("By: … · Method: … · Time: …"), so it fits a phone notification. Openings by a known person, the doorbell and
-    alarms each send one message; a low battery goes to the same people as a maintenance notice. */
-const buildNotifyAutomation = (map, opts = {}, name = 'Front door', isEntity = () => false) => {
+/** Builds "<name> - Notifications". Every message has a title ("🚪 <name>"), one sentence about what happened, and its
+    details on one line ("By: … · Method: … · Time: …"), so it fits a phone notification. An opening by someone the lock
+    does not know (or with a temporary code), the doorbell and alarms are "important": they go through the clip script
+    when one is set (it gets the text as `body` and sends it with a video), else they carry a camera snapshot when a
+    camera is set. A low battery goes to the maintenance targets as "🔧 <name> - Maintenance".
+    opts: notify [], maintenance [] (both already worked out), events, camera, clip_script, url. */
+const buildNotifyAutomation = (map, opts = {}, name = 'Front Door', isEntity = () => false) => {
   const targets = [].concat(opts.notify ?? []).filter(Boolean);
+  const maint = [].concat(opts.maintenance ?? []).filter(Boolean);
   const events = (opts.events?.length ? opts.events : NOTIFY_EVENTS).filter((e) => NOTIFY_EVENTS.includes(e));
-  const send = (title, sentence, details) => targets.map((t) => {
+  const tag = `lock_${lkObj(map.lock ?? map.unlock)}`;
+  const extra = (important) => ({ tag, group: tag, ...(opts.url ? { url: opts.url, clickAction: opts.url } : {}), ...(important && opts.camera && !opts.clip_script ? { image: `/api/camera_proxy/${opts.camera}`, entity_id: opts.camera } : {}), ...(important ? { push: { 'interruption-level': 'time-sensitive' } } : {}) });
+  const send = (list, title, sentence, details, important = false) => list.map((t) => {
     const message = `${sentence}\n${details}`;
+    if (t === HA_NOTIFICATIONS) return { action: 'persistent_notification.create', data: { title, message, notification_id: tag }, continue_on_error: true };
     return isEntity(t)
       ? { action: 'notify.send_message', target: { entity_id: t }, data: { title, message }, continue_on_error: true }
-      : { action: t, data: { title, message }, continue_on_error: true };
+      : { action: t, data: { title, message, data: extra(important) }, continue_on_error: true };
   });
+  const title = `🚪 ${name}`, maintTitle = `🔧 ${name} - Maintenance`, time = "Time: {{ now().strftime('%H:%M') }}";
+  // Important ones go through the clip script when there is one: it sends the text with a video.
+  const important = (sentence, details) => (opts.clip_script
+    ? [{ action: opts.clip_script, data: { body: `${name}\n${sentence}\n${details}` }, continue_on_error: true }]
+    : send(targets, title, sentence, details, true));
   const triggers = [];
   if (events.includes('unlock') && map.unlock) triggers.push({ trigger: 'state', entity_id: map.unlock, not_from: ['unavailable', 'unknown'], id: 'unlock' });
   if (events.includes('ring') && map.ring) triggers.push({ trigger: 'state', entity_id: map.ring, not_from: ['unavailable'], id: 'ring' });
   if ((events.includes('alarm') || events.includes('battery')) && map.alarm) triggers.push({ trigger: 'state', entity_id: map.alarm, not_from: ['unavailable'], id: 'alarm' });
-  // The same titles as the house's other door messages: "🚪 Front Door Notification", "🔧 Front Door Maintenance".
-  const area = name.replace(/\b\w/g, (c) => c.toUpperCase());
-  const title = `🚪 ${area} Notification`, time = "Time: {{ now().strftime('%H:%M') }}";
-  const by = "{% if who %}By: {{ who }} · {% endif %}Method: {{ method_name }} · ";
   const choose = [];
-  if (triggers.some((t) => t.id === 'unlock')) choose.push({ conditions: [{ condition: 'trigger', id: 'unlock' }], sequence: send(title, `${name} was opened.`, by + time) });
-  if (triggers.some((t) => t.id === 'ring')) choose.push({ conditions: [{ condition: 'trigger', id: 'ring' }], sequence: send(title, `Someone is at the ${name.toLowerCase()}.`, time) });
-  if (events.includes('battery') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind == 'low_battery' }}" }], sequence: send(`🔧 ${area} Maintenance`, 'The lock battery is low. Replace the batteries soon.', time) });
-  if (events.includes('alarm') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind != 'low_battery' }}" }], sequence: send(title, '{{ alarm_name }} at the lock.', time) });
+  if (triggers.some((t) => t.id === 'unlock')) {
+    choose.push({ conditions: [{ condition: 'trigger', id: 'unlock' }, { condition: 'template', value_template: '{{ not known }}' }],
+      sequence: important(`${name} was opened by someone the lock does not know.`, "Method: {{ method_name }}{% if who %} · User: {{ who }}{% endif %} · " + time) });
+    choose.push({ conditions: [{ condition: 'trigger', id: 'unlock' }], sequence: send(targets, title, `${name} was opened.`, 'By: {{ who }} · Method: {{ method_name }} · ' + time) });
+  }
+  if (triggers.some((t) => t.id === 'ring')) choose.push({ conditions: [{ condition: 'trigger', id: 'ring' }], sequence: important(`Someone is at the ${name.toLowerCase()}.`, time) });
+  if (events.includes('battery') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind == 'low_battery' }}" }], sequence: send(maint, maintTitle, 'The lock battery is low. Replace the batteries soon.', time) });
+  if (events.includes('alarm') && map.alarm) choose.push({ conditions: [{ condition: 'trigger', id: 'alarm' }, { condition: 'template', value_template: "{{ kind != 'low_battery' }}" }], sequence: important('{{ alarm_name }} at the lock.', time) });
   return {
-    alias: `${name} - Lock notifications`,
-    description: `Created by the Smart Lock card. Tells ${targets.join(', ') || 'nobody yet'} about ${events.join(', ')} at ${map.lock ?? map.unlock}.`,
+    alias: `${name} - Notifications`,
+    description: `Tells ${targets.join(', ') || 'nobody yet'} about ${events.join(', ')} at ${map.lock ?? map.unlock}: who opened it and how, with ${opts.clip_script ? `a video (${opts.clip_script})` : opts.camera ? `a snapshot (${opts.camera})` : 'a message'} for unknown openings, the doorbell and alarms; a low battery goes to ${maint.join(', ') || 'nobody yet'}. ${MARK}`,
     mode: 'queued',
     max: 5,
     triggers,
@@ -132,8 +176,9 @@ const buildNotifyAutomation = (map, opts = {}, name = 'Front door', isEntity = (
     actions: [
       { variables: {
         method: "{{ trigger.to_state.attributes.get('method', '') | replace('unlock_', '') }}",
-        who: "{% set w = trigger.to_state.attributes.get('who', '') %}{{ w if w and not w.startswith('unlock_') else '' }}",
+        who: "{% set w = trigger.to_state.attributes.get('who', '') %}{{ w if w and w != '?' and not w.startswith('unlock_') else '' }}",
         kind: "{{ trigger.to_state.attributes.get('event_type', '') }}",
+        known: "{{ who != '' and who != method and method != 'temporary' }}",
         method_name: `{{ ${JSON.stringify(METHOD)}.get(method, method | replace('_', ' ') | capitalize) }}`,
         alarm_name: `{{ ${JSON.stringify(ALARM_TEXT)}.get(kind, 'Lock alarm') }}`,
       } },
@@ -785,7 +830,7 @@ class SmartLockCardEditor extends HTMLElement {
     if (!this._hass || !this._config) return;
     const labels = {
       device_id: 'Lock', name: 'Name (default: the lock name)', ent_door: 'Door state (a door sensor or template sensor)', ent_alerts: 'Door notifications on/off (the automation that sends them)',
-      notify: 'Send notifications to', events: 'Tell about', make: 'Create the notifications automation now',
+      notify: 'Send notifications to (default: your phone)', maintenance: 'Maintenance notices to (default: the same)', events: 'Tell about', camera: 'Camera for a snapshot (optional)', clip_script: 'Video script (optional; gets the text as body)', url: 'Open when tapped (optional, e.g. /dashboard#door)', make: 'Create the notifications automation now',
     };
     if (!this._form) {
       this._form = document.createElement('ha-form');
@@ -818,9 +863,13 @@ class SmartLockCardEditor extends HTMLElement {
       { name: 'ent_alerts', selector: { entity: { domain: ['automation', 'switch', 'input_boolean'] } } },
       { type: 'expandable', name: 'notifications', title: 'Door notifications', icon: 'mdi:bell-badge-outline', schema: [
         { name: 'notify', selector: { select: { multiple: true, mode: 'dropdown', custom_value: true, options: notifyTargets(this._hass) } } },
+        { name: 'maintenance', selector: { select: { multiple: true, mode: 'dropdown', custom_value: true, options: notifyTargets(this._hass) } } },
         { name: 'events', selector: { select: { multiple: true, mode: 'list', options: [
           { value: 'unlock', label: 'Openings (who and how)' }, { value: 'ring', label: 'Doorbell' }, { value: 'alarm', label: 'Security alarms' }, { value: 'battery', label: 'Low battery' },
         ] } } },
+        { name: 'camera', selector: { entity: { domain: 'camera' } } },
+        { name: 'clip_script', selector: { entity: { domain: 'script' } } },
+        { name: 'url', selector: { text: {} } },
         { name: 'make', selector: { boolean: {} } },
       ] },
     ];
@@ -841,13 +890,17 @@ class SmartLockCardEditor extends HTMLElement {
       const linked = map.alerts, mine = linked && hass.states[linked]?.attributes?.id === id;
       if (linked && !mine) return say(`This lock already has notifications: ${hass.states[linked]?.attributes?.friendly_name ?? linked}. Nothing was created.`);
       const n = cfg.notifications ?? {};
-      if (![].concat(n.notify ?? []).length) return say('Pick where to send the notifications first.');
+      // Nothing picked: your own phone. Maintenance notices go to the same people unless picked apart.
+      const notify = [].concat(n.notify ?? []).filter(Boolean).length ? [].concat(n.notify) : alertTargets(hass, []);
+      const maintenance = [].concat(n.maintenance ?? []).filter(Boolean).length ? [].concat(n.maintenance) : notify;
       say('Creating the automation…');
-      const auto = buildNotifyAutomation(map, n, cfg.name || 'Front door', (t) => !!hass.states[t]);
+      // A phone's notify entity is sent through its Mobile App service, which can also open a page and show a picture.
+      const viaApp = (list) => alertTargets(hass, list).map((t) => (t.startsWith('notify.') && hass.services?.notify?.[`mobile_app_${lkObj(t)}`] ? `notify.mobile_app_${lkObj(t)}` : t));
+      const auto = buildNotifyAutomation(map, { ...n, notify: viaApp(notify), maintenance: viaApp(maintenance) }, n.name || cfg.name || 'Front Door', (t) => !!hass.states[t]);
       await hass.callApi('POST', `config/automation/config/${id}`, auto);
       let ent;
       for (let i = 0; i < 20 && !ent; i++) { ent = Object.values(hass.states).find((x) => x.entity_id.startsWith('automation.') && x.attributes.id === id)?.entity_id; if (!ent) await new Promise((r) => setTimeout(r, 300)); }
-      if (ent) { this._config = { ...cfg, entities: { ...(cfg.entities ?? {}), alerts: ent } }; this._fire(); }
+      if (ent) { this._config = { ...cfg, entities: { ...(cfg.entities ?? {}), alerts: ent }, notifications: { ...n, notify } }; this._fire(); }
       say(`Done: ${auto.alias}${ent ? ` (${ent})` : ''}. The card's Alerts switch now turns it on and off.`);
     } catch (e) {
       say(`Couldn't create it: ${e?.message ?? e}`);
