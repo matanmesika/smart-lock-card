@@ -220,7 +220,8 @@ const STYLE = `
   .slide.off { opacity: .5; pointer-events: none; }
 
   /* Doorbell, alarm and door alerts. */
-  .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .row3 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .row3 > .tile { grid-column: span var(--span, 2); }
   .tile { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px; border-radius: var(--lk-r); background: var(--lk-fill); cursor: pointer; }
   .tile .top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .tile ha-icon { --mdc-icon-size: 20px; color: var(--lk-muted); }
@@ -236,16 +237,17 @@ const STYLE = `
   .sw[aria-pressed="true"] { background: color-mix(in srgb, var(--rp-accent) 45%, transparent); outline-color: transparent; }
   .sw[aria-pressed="true"]::after { left: 17px; background: var(--rp-accent); }
 
-  /* Pop-ups sit on the card, smaller than it, with a Back button; the page keeps scrolling behind them. */
-  .pop { position: absolute; inset: 10px; z-index: 3; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 14px; border-radius: var(--lk-r); border: 1px solid var(--lk-line); background: color-mix(in srgb, var(--card-background-color, #1e1e1e) 88%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: 0 12px 32px rgba(0,0,0,.4); animation: lk-in .2s ease-out; }
+  /* Pop-ups like the router and access point cards: centred on the card, as tall as what they hold (at most the card),
+     with a Back button; the page keeps scrolling behind them. */
+  .pop { position: absolute; inset: auto 12px; top: 50%; max-height: calc(100% - 24px); box-sizing: border-box; transform: translateY(-50%); z-index: 3; display: flex; flex-direction: column; gap: 10px; padding: 12px; border: var(--ha-card-border-width, 1px) solid var(--lk-line); border-radius: var(--lk-r); background: var(--card-popup-background, color-mix(in srgb, var(--ha-card-background, var(--card-background-color, #1c1c1c)) 90%, transparent)); -webkit-backdrop-filter: var(--card-popup-backdrop-filter, blur(10px)); backdrop-filter: var(--card-popup-backdrop-filter, blur(10px)); box-shadow: 0 14px 40px rgba(0,0,0,.45); animation: lk-in .22s ease-out; interpolate-size: allow-keywords; transition: height .25s ease, max-height .25s ease; }
   .pop[hidden] { display: none; }
-  @keyframes lk-in { from { opacity: 0; transform: scale(.98); } }
+  @keyframes lk-in { from { opacity: 0; transform: translateY(-50%) scale(.96); } to { opacity: 1; transform: translateY(-50%) scale(1); } }
   .pop-head { display: flex; align-items: center; gap: 10px; }
   .pop-head b { font-size: 15px; }
   .back { display: inline-flex; align-items: center; gap: 2px; min-height: 34px; margin-inline-start: -6px; padding: 4px 12px 4px 4px; border: 0; border-radius: 999px; color: color-mix(in srgb, var(--rp-accent) 55%, var(--primary-text-color)); background: color-mix(in srgb, var(--rp-accent) 13%, transparent); font: inherit; font-weight: 600; cursor: pointer; }
   .back:hover { background: color-mix(in srgb, var(--rp-accent) 22%, transparent); }
   .back ha-icon { --mdc-icon-size: 22px; }
-  .list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: auto; display: grid; grid-auto-rows: min-content; gap: 6px; padding: 6px; margin: -6px; }
+  .list { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: auto; display: grid; grid-auto-rows: min-content; gap: 6px; padding: 6px; margin: -6px; }
   .line { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px; border-radius: var(--lk-r); background: var(--lk-fill); cursor: pointer; }
   .line ha-icon { flex: none; --mdc-icon-size: 20px; color: var(--lk-muted); }
   .line > span { flex: 1; display: flex; flex-direction: column; min-width: 0; }
@@ -284,7 +286,7 @@ const STYLE = `
   @container (max-width: 300px) {
     .stage { grid-template-columns: 1fr; }
     .pic { --h: 200px; }
-    .row3 { grid-template-columns: 1fr 1fr; }
+    .row3 > .tile { grid-column: span 3; }
   }
   :where(button, [role="button"], input, a[href]):focus-visible { outline-color: var(--rp-accent) !important; }
   @media (prefers-reduced-motion: reduce) { .led.on, .pop { animation: none; } }
@@ -382,7 +384,6 @@ class SmartLockCard extends HTMLElement {
           <div class="tile" data-role="ring" role="button" tabindex="0"><div class="top"><ha-icon icon="mdi:bell-ring-outline"></ha-icon></div><b>Doorbell</b><small></small></div>
           <div class="tile" data-role="alarm" role="button" tabindex="0"><div class="top"><ha-icon></ha-icon></div><b>Alarm</b><small></small></div>
           <div class="tile" data-role="alerts" role="button" tabindex="0"><div class="top"><ha-icon icon="mdi:bell-badge-outline"></ha-icon><button type="button" class="sw" aria-label="Door alerts"></button></div><b>Alerts</b><small></small></div>
-          <div class="tile" data-role="battery" role="button" tabindex="0" hidden><div class="top"><ha-icon></ha-icon></div><b>Battery</b><small></small></div>
           <div class="tile" data-act="codes" role="button" tabindex="0" hidden><div class="top"><ha-icon icon="mdi:form-textbox-password"></ha-icon></div><b>Codes</b><small></small></div>
           <div class="tile" data-act="newcode" role="button" tabindex="0" hidden><div class="top"><ha-icon icon="mdi:plus-circle-outline"></ha-icon></div><b>New code</b><small>One-time or timed</small></div>
         </div>
@@ -543,12 +544,11 @@ class SmartLockCard extends HTMLElement {
     txt($('.title'), this._config.name ?? this._dev?.name_by_user ?? this._dev?.name ?? 'Smart Lock');
     const sub = $('.sub');
     const offline = v.push && v.push !== 'connected';
-    // The make opens the lock itself, the connection opens its live-updates sensor.
+    // The connection opens its live-updates sensor, the battery its sensor.
     const part = (text, id, cls = '') => (id ? `<span class="lnk ${cls}" role="button" tabindex="0" data-entity="${esc(id)}">${esc(text)}</span>` : esc(text));
-    const make = this._dev?.model && !/[^\x00-\x7F]/.test(this._dev.model) ? this._dev.model : this._dev?.manufacturer ?? 'Smart lock';
     const bat = v.battery !== undefined ? ` · ${part(`Battery ${v.battery}%`, this._map.battery, v.battery <= BATTERY_LOW ? 'low' : '')}` : '';
     const subHtml = !this._dev ? 'No lock found: add Tuya Lock Bridge or pick the lock in the editor'
-      : `${part(make, this._map.lock)} · ${part(offline ? 'Offline, live updates stopped' : 'Online', this._map.api ?? this._map.alarm)}${bat}`;
+      : `${part(offline ? 'Offline, live updates stopped' : 'Online', this._map.api ?? this._map.alarm)}${bat}`;
     if (sub._html !== subHtml) { sub._html = subHtml; sub.innerHTML = subHtml; }
     sub.classList.toggle('off', !this._dev || !!offline);
     const msg = $('.msg'); msg.hidden = !this._msg; txt(msg, this._msg ?? '');
@@ -591,12 +591,7 @@ class SmartLockCard extends HTMLElement {
     txt(alT.querySelector('small'), v.at ? `${ALARM[v.alarm.attributes.event_type] ?? 'Alarm'} · ${whenText(v.at)}` : 'None');
     const aT = $('[data-role="alerts"]'), as = this._s('alerts');
     aT.hidden = !this._map.alerts;
-    // Battery and the temporary codes, on the card itself.
-    const bT = $('[data-role="battery"]');
-    bT.hidden = !this._map.battery;
-    bT.classList.toggle('danger', v.battery !== undefined && v.battery <= BATTERY_LOW);
-    icon(bT.querySelector('ha-icon'), batteryIcon(v.battery));
-    txt(bT.querySelector('small'), v.battery !== undefined ? `${v.battery}%` : '—');
+    // The temporary codes, on the card itself.
     const codesS = this._s('codes'), canCreate = !!(this._dev && this._hass.services?.tuya_lock_bridge?.create_code);
     const cT = $('[data-act="codes"]');
     cT.hidden = !codesS && !canCreate;
@@ -604,8 +599,10 @@ class SmartLockCard extends HTMLElement {
     txt(cT.querySelector('small'), codesS ? (nValid || nLater ? `${nValid} valid${nLater ? ` · ${nLater} later` : ''}` : 'None in use') : '—');
     cT.classList.toggle('hot', nValid > 0);
     $('[data-act="newcode"]').hidden = !canCreate;
-    const shown = [...$('.row3').children].filter((x) => !x.hidden).length;
-    $('.row3').style.gridTemplateColumns = shown % 3 === 0 || shown > 4 ? '' : 'repeat(2, minmax(0, 1fr))';
+    // Two rows that each fill the width: the doorbell, alarm and alerts, then the codes.
+    const tiles = [...$('.row3').children].filter((x) => !x.hidden);
+    const top = tiles.filter((x) => !x.dataset.act), low = tiles.filter((x) => x.dataset.act);
+    for (const [row, list] of [[top, top], [low, low]]) for (const x of row) x.style.setProperty('--span', String(6 / Math.max(1, list.length)));
     const sw = aT.querySelector('.sw'); sw.setAttribute('aria-pressed', String(as?.state === 'on')); sw.disabled = !as || as.state === 'unavailable';
     txt(aT.querySelector('small'), as ? (as.state === 'on' ? 'On' : 'Off') : '—');
 
