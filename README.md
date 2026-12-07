@@ -16,7 +16,7 @@ A Home Assistant dashboard card for a smart door lock through **Tuya Lock Bridge
 - **History and Settings** in a window centred on the card, as tall as what it holds, with a Back button: the unlock history, users and their methods, temporary codes, the battery, the connection and the lock.
 - **Battery:** the lock's battery level on the line under the name and in Settings, in the warning colour at 20% or less.
 - **Temporary codes:** create one from Settings → New code: a name, a PIN (a random one is filled in), how long it is valid (2 hours, today, 24 hours, a week, or your own dates) and, if you like, one use only. The codes still in use are listed with a Cancel button.
-- **Notifications automation from the editor:** choose where to send them and what to tell about (openings, the doorbell, security alarms, low battery), and the card writes the automation. Each message has a title, one sentence and its details on one line (`By: … · Method: … · Time: …`). The card never adds a second automation next to one you already linked.
+- **Notifications automation from the editor, named `<name> - Notifications`** (the card's name, else *Front Door*): choose what to tell about (openings, the doorbell, security alarms, low battery) and the card writes the automation. Messages go to your own phone by default; you can pick other phones, **All phones** or **Home Assistant notifications**, and send the battery notice to other people (**Maintenance notices to**). Each message has a title (`🚪 <name>`, `🔧 <name> - Maintenance`), one sentence and its details on one line (`By: … · Method: … · Time: …`). An opening by someone the lock does not know (or with a temporary code), the doorbell and alarms are sent with a camera snapshot when you pick a camera, or through your own video script when you pick one (it gets the text as `body`). The card never adds a second automation next to one you already linked.
 - Every part opens its entity; the logo opens the device page. Theme colours, light and dark themes.
 
 ## Requirements
@@ -47,7 +47,9 @@ Add the card from the card picker. Everything is optional and set in the visual 
 | `name` | The title; the lock's name by default. |
 | `entities.door` | A door sensor or template sensor for the door state. |
 | `entities.alerts` | The automation that the Alerts tile turns on and off. |
-| `notifications.notify` | Where the editor's automation sends notifications (notify entities or services). |
+| `notifications.notify` | Where the editor's automation sends notifications (default: your phone; `all_phones` and `persistent_notification` work too). |
+| `notifications.maintenance` | Where the low-battery notice goes (default: the same). |
+| `notifications.camera` / `notifications.clip_script` / `notifications.url` | A camera for a snapshot, a script that sends a video (gets `body`), and a page to open when the notification is tapped. |
 | `notifications.events` | `unlock`, `ring`, `alarm`, `battery`. |
 
 The card's colour can be changed with the `--lock-accent` CSS variable (card-mod or a theme).
