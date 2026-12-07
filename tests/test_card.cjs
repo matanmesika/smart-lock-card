@@ -26,24 +26,27 @@ test('who: a person by name, otherwise the method', () => {
 const map = { lock: 'lock.x_door', unlock: 'event.x_unlock', ring: 'event.x_doorbell', alarm: 'event.x_alarm' };
 
 test('automation: triggers, one branch per event, entities and services as targets', () => {
-  const a = Card.buildNotifyAutomation(map, { notify: ['notify.phone', 'notify.mobile_app_b'] }, 'Front door', (t) => t === 'notify.phone');
-  assert.equal(a.alias, 'Front door - Lock notifications');
+  const a = Card.buildNotifyAutomation(map, { notify: ['notify.phone', 'notify.mobile_app_b'], maintenance: ['notify.phone'] }, 'Front Door', (t) => t === 'notify.phone');
+  assert.equal(a.alias, 'Front Door - Notifications');
   assert.deepEqual([...a.triggers.map((t) => t.id)], ['unlock', 'ring', 'alarm']);
   const choose = a.actions[1].choose;
-  assert.equal(choose.length, 4);
-  const [ent, svc] = choose[0].sequence;
+  assert.equal(choose.length, 5);
+  const [ent, svc] = choose[1].sequence;
   assert.equal(ent.action, 'notify.send_message');
   assert.deepEqual({ ...ent.target }, { entity_id: 'notify.phone' });
   assert.equal(svc.action, 'notify.mobile_app_b');
   assert.ok(ent.continue_on_error && svc.continue_on_error);
+  assert.ok(JSON.stringify(a).includes('Made by the Smart Lock card.'));
 });
 
-test('messages: a sentence, then the details on one line', () => {
-  const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'] }, 'Front door');
-  const lines = a.actions[1].choose[0].sequence[0].data.message.split('\n');
+test('messages: a sentence, then the details on one line; unknown openings apart', () => {
+  const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'], maintenance: ['notify.p'] }, 'Front Door');
+  const unknown = a.actions[1].choose[0].sequence[0].data.message.split('\n');
+  assert.equal(unknown[0], 'Front Door was opened by someone the lock does not know.');
+  const lines = a.actions[1].choose[1].sequence[0].data.message.split('\n');
   assert.equal(lines.length, 2);
-  assert.equal(lines[0], 'Front door was opened.');
-  assert.match(lines[1], /Method: \{\{ method_name \}\} · Time:/);
+  assert.equal(lines[0], 'Front Door was opened.');
+  assert.match(lines[1], /By: \{\{ who \}\} · Method: \{\{ method_name \}\} · Time:/);
 });
 
 test('only the chosen events', () => {
@@ -52,10 +55,19 @@ test('only the chosen events', () => {
   assert.equal(a.actions[1].choose.length, 1);
 });
 
-test('messages use the house titles', () => {
-  const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'] }, 'Front door');
+test('messages are titled with the name; maintenance to its own targets; a clip script for the important ones', () => {
+  const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'], maintenance: ['notify.m', 'persistent_notification'] }, 'Front Door');
   const titles = new Set([...JSON.stringify(a).matchAll(/"title":"([^"]*)"/g)].map((m) => m[1]));
-  assert.deepEqual([...titles].sort(), ['🔧 Front Door Maintenance', '🚪 Front Door Notification']);
+  assert.deepEqual([...titles].sort(), ['🔧 Front Door - Maintenance', '🚪 Front Door']);
+  const battery = a.actions[1].choose.find((c) => JSON.stringify(c.conditions).includes('low_battery') && !JSON.stringify(c.conditions).includes('!='));
+  assert.deepEqual([...battery.sequence.map((x) => x.action)], ['notify.m', 'persistent_notification.create']);
+  const b = Card.buildNotifyAutomation(map, { notify: ['notify.p'], clip_script: 'script.clip' }, 'Front Door');
+  const ring = b.actions[1].choose.find((c) => c.conditions[0].id === 'ring');
+  assert.equal(ring.sequence[0].action, 'script.clip');
+  assert.match(ring.sequence[0].data.body, /^Front Door\nSomeone is at the front door\./);
+  const c = Card.buildNotifyAutomation(map, { notify: ['notify.mobile_app_p'], camera: 'camera.door', url: '/d#door' }, 'Front Door');
+  const r2 = c.actions[1].choose.find((x) => x.conditions[0].id === 'ring').sequence[0].data.data;
+  assert.equal(r2.image, '/api/camera_proxy/camera.door'); assert.equal(r2.url, '/d#door');
 });
 
 test('battery: a whole percentage, nothing when the lock does not report one', () => {
