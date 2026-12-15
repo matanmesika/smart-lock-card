@@ -21,7 +21,7 @@ A Home Assistant dashboard card for a smart door lock through **Tuya Lock Bridge
 
 ## Requirements
 
-[Tuya Lock Bridge](https://github.com/matanmesika) with a lock device (its `open`, `last_unlock`, `unlock`, `alarm` and `doorbell` entities). A door sensor is optional. The battery shows when the integration has a battery sensor for the lock, and creating or cancelling codes uses its `create_code` and `revoke_code` actions.
+[Tuya Lock Bridge](https://github.com/leanderdl2/hass-tuya-lock-bridge) with a lock device (its `open`, `last_unlock`, `unlock`, `alarm` and `doorbell` entities). A door sensor is optional. The battery shows when the integration has a battery sensor for the lock, and creating or cancelling codes uses its `create_code` and `revoke_code` actions.
 
 ## Installation
 
@@ -29,8 +29,8 @@ A Home Assistant dashboard card for a smart door lock through **Tuya Lock Bridge
 
 [![Open your Home Assistant instance and open a repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=matanmesika&repository=smart-lock-card&category=plugin)
 
-1. Click the button above, or in **HACS → ⋮ → Custom repositories** add `https://github.com/matanmesika/smart-lock-card` with type **Dashboard**.
-2. Find **Smart Lock Card** and choose **Download**.
+1. In **HACS**, search for **Smart Lock Card** and choose **Download**.
+2. If it is not visible yet, use the button above or add `https://github.com/matanmesika/smart-lock-card` under **HACS → ⋮ → Custom repositories** with type **Dashboard**.
 3. Reload the browser (on the phone app: close and reopen it).
 
 ### Manual
