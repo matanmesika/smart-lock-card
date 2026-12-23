@@ -46,7 +46,7 @@ test('messages: a sentence, then the details on one line; unknown openings apart
   const lines = a.actions[1].choose[1].sequence[0].data.message.split('\n');
   assert.equal(lines.length, 2);
   assert.equal(lines[0], 'Front Door was opened.');
-  assert.match(lines[1], /^\{\{ who \}\} · \{\{ method_name \}\} · \{\{ now\(\)\.strftime/);
+  assert.match(lines[1], /By: \{\{ who \}\} · Method: \{\{ method_name \}\} · Time:/);
 });
 
 test('only the chosen events', () => {
