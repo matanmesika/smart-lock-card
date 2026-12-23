@@ -1,6 +1,6 @@
 // smart-lock-card.js — the author's smart lock card: the lock itself on the card, its state, who came in, and slide to open.
 (() => {
-const CARD_VERSION = '1.1.2';
+const CARD_VERSION = '1.1.3';
 const TAG = 'smart-lock-card';
 /** The lock's picture (the user's own product photo): the background taken out, the inside screen left dark so the card
     can show the lock's state on it. Shipped inside the card, nothing is loaded from elsewhere. */
@@ -129,44 +129,7 @@ const notifyTargets = (hass) => [
   ...Object.keys(hass?.states ?? {}).filter((id) => id.startsWith('notify.')).map((id) => ({ value: id, label: hass.states[id].attributes.friendly_name || id })),
   ...Object.keys(hass?.services?.notify ?? {}).filter((x) => !['send_message', 'persistent_notification', 'notify'].includes(x)).map((x) => ({ value: `notify.${x}`, label: `notify.${x}` })),
 ];
-/* Message format: the title is "<icon> <name> - Notification" (or "… - Maintenance"); the details line shows the values
-   only. A label stays where two values of the same kind sit side by side (two times, two percentages, two temperatures,
-   two amounts of litres), or where the value alone says nothing (Password, Cycles, Credentials, Vehicle data, Video). */
-const NOTE_KEEP = new Set(['Password', 'Cycles', 'Credentials', 'Vehicle data', 'Video']);
-const NOTE_KIND = { time: ['Time', 'שעה', 'Starts', 'Ends', 'Date', 'Time range', 'Work hours', 'כניסת שבת', 'צאת שבת', 'כניסת חג', 'צאת חג', 'תחילת הצום', 'סיום', 'זמן כניסה', 'הדלקת נרות', 'שעת סיום', 'הדלקה בשקיעה', 'Since', 'Until', 'ניתן קודם', 'Scheduled time'], rooms: ['Rooms', 'Skipped'], dur: ['Runtime', 'Duration', 'Remaining', 'Timer'] };
-const noteKind = (label, value) => {
-  if (/'%'|~ ?'%'|\}\}%|\d%/.test(value)) return 'percent';
-  if (/°/.test(value)) return 'temp';
-  if (/(\}\}|\d) L\b/.test(value)) return 'liters';
-  if (/%H:%M|strftime\(|timestamp_custom/.test(value)) return 'time';
-  for (const [k, list] of Object.entries(NOTE_KIND)) if (list.includes(label)) return k;
-  return `own:${label}`;
-};
-const noteSplit = (s) => {
-  const out = []; let cur = '', i = 0, depth = 0;
-  while (i < s.length) {
-    const two = s.slice(i, i + 2);
-    if (two === '{{' || two === '{%') { depth++; cur += two; i += 2; continue; }
-    if ((two === '}}' || two === '%}') && depth > 0) { depth--; cur += two; i += 2; continue; }
-    if (depth === 0 && s.slice(i, i + 3) === ' · ') { out.push(cur); cur = ''; i += 3; continue; }
-    cur += s[i]; i++;
-  }
-  out.push(cur); return out;
-};
-const NOTE_LABEL = /^((?:\s*\{%-?[^%]*-?%\})*\s*)([A-Za-z][A-Za-z ]{0,18}[A-Za-z]|[A-Za-z]|[\u0590-\u05FF][\u0590-\u05FF ]{0,18}[\u0590-\u05FF]):\s+([\s\S]+)$/;
-const noteEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const plainMessage = (text) => {
-  const lines = String(text).split('\n'); if (lines.length < 2) return text;
-  const segs = lines.map((l, i) => (i === 0 ? null : noteSplit(l)));
-  const counts = {};
-  segs.forEach((ss) => ss && ss.forEach((sg) => { const m = sg.match(NOTE_LABEL); if (m) { const k = noteKind(m[2].trim(), m[3]); counts[k] = (counts[k] || 0) + 1; } }));
-  return lines.map((l, i) => (i === 0 ? l : segs[i].map((sg) => {
-    const m = sg.match(NOTE_LABEL); if (!m) return sg;
-    const label = m[2].trim();
-    if (NOTE_KEEP.has(label) || counts[noteKind(label, m[3])] >= 2) return sg;
-    return m[1] + m[3].replace(new RegExp(`%\\}${noteEsc(label)}: `, 'g'), '%}');
-  }).join(' · '))).join('\n');
-};
+/* Message format: the title is "<icon> <name> - Notification" (or "… - Maintenance"); the message keeps its labels. */
 const noteTitle = (t) => (/Maintenance|Notification|תחזוקה|התראה/.test(String(t)) ? t : `${t} - Notification`);
 
 /** Builds "<name> - Notifications". Every message has a title ("🚪 <name>"), one sentence about what happened, and its
@@ -184,7 +147,7 @@ const buildNotifyAutomation = (map, opts = {}, name = 'Front Door', isEntity = (
   const group = String(name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || tag;
   const extra = (important) => ({ group, ...(opts.url ? { url: opts.url, clickAction: opts.url } : {}), ...(important && opts.camera && !opts.clip_script ? { image: `/api/camera_proxy/${opts.camera}`, entity_id: opts.camera } : {}), ...(important ? { push: { 'interruption-level': 'time-sensitive' } } : {}) });
   const send = (list, heading, sentence, details, important = false) => list.map((t) => {
-    const title = noteTitle(heading), message = plainMessage(`${sentence}\n${details}`);
+    const title = noteTitle(heading), message = `${sentence}\n${details}`;
     if (t === HA_NOTIFICATIONS) return { action: 'persistent_notification.create', data: { title, message, notification_id: tag }, continue_on_error: true };
     return isEntity(t)
       ? { action: 'notify.send_message', target: { entity_id: t }, data: { title, message }, continue_on_error: true }
