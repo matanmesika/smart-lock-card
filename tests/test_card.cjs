@@ -46,7 +46,7 @@ test('messages: a sentence, then the details on one line; unknown openings apart
   const lines = a.actions[1].choose[1].sequence[0].data.message.split('\n');
   assert.equal(lines.length, 2);
   assert.equal(lines[0], 'Front Door was opened.');
-  assert.match(lines[1], /By: \{\{ who \}\} · Method: \{\{ method_name \}\} · Time:/);
+  assert.match(lines[1], /^\{\{ who \}\} · \{\{ method_name \}\} · \{\{ now\(\)\.strftime/);
 });
 
 test('only the chosen events', () => {
@@ -58,7 +58,7 @@ test('only the chosen events', () => {
 test('messages are titled with the name; maintenance to its own targets; a clip script for the important ones', () => {
   const a = Card.buildNotifyAutomation(map, { notify: ['notify.p'], maintenance: ['notify.m', 'persistent_notification'] }, 'Front Door');
   const titles = new Set([...JSON.stringify(a).matchAll(/"title":"([^"]*)"/g)].map((m) => m[1]));
-  assert.deepEqual([...titles].sort(), ['🔧 Front Door - Maintenance', '🚪 Front Door']);
+  assert.deepEqual([...titles].sort(), ['🔧 Front Door - Maintenance', '🚪 Front Door - Notification']);
   const battery = a.actions[1].choose.find((c) => JSON.stringify(c.conditions).includes('low_battery') && !JSON.stringify(c.conditions).includes('!='));
   assert.deepEqual([...battery.sequence.map((x) => x.action)], ['notify.m', 'persistent_notification.create']);
   const b = Card.buildNotifyAutomation(map, { notify: ['notify.p'], clip_script: 'script.clip' }, 'Front Door');
